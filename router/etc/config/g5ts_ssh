@@ -1,0 +1,5 @@
+config server 'main'
+ option enable '0'
+ option interface 'br-lan'
+ option listen_address '192.168.0.1'
+ option port '22'

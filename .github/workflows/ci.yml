@@ -1,0 +1,30 @@
+name: Build and verify
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y busybox binutils bzip2 gpgv openssh-client util-linux
+      - name: Build toolchain without a project context
+        run: docker build --platform linux/amd64 -t g5ts-dropbear-toolchain:bullseye - < Dockerfile
+      - name: Verify source, build and test
+        run: |
+          bash scripts/build.sh
+          bash scripts/package.sh
+          bash tests/run
+          bash tests/lifecycle
+          bash scripts/source.sh
+          . versions.env
+          python3 tests/release.py "$RELEASE"

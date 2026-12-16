@@ -1,0 +1,7 @@
+ if timeout 3 qemu-aarch64 "$mode/dropbearmulti" dropbear -F -E -l absent0 -p 127.0.0.1:2225 -r "$mode/key" > "$mode/error" 2>&1; then
+    exit 1
+ else
+    test "$?" -ne 124
+ fi
+ grep 'Required SO_BINDTODEVICE failed' "$mode/error"
+ grep 'No listening ports available' "$mode/error"

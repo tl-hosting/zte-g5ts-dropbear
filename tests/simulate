@@ -1,0 +1,174 @@
+#!/bin/sh
+set -eu
+[ "${1:-}" = isolated-fixture ] && [ -f /package/SHA256SUMS ] && [ ! -e /etc ] || exit 2
+for t in mkdir awk sed grep cat chmod ln cp mv rm rmdir cmp stat readlink mktemp sha256sum head tail cut dirname id wc sleep; do /usr/bin/busybox ln -s /usr/bin/busybox /bin/$t; done
+mkdir -p /etc/config /etc/init.d /etc/rc.d /root /usr/sbin /lib /var/lock /proc/net /dev /tmp
+chmod 700 /root
+cat > /proc/mounts <<'MOUNTS'
+overlay / overlay rw,relatime 0 0
+rom /usr/bin squashfs ro 0 0
+rom /usr/sbin squashfs ro 0 0
+rom /etc-other squashfs ro 0 0
+MOUNTS
+cp /proc/mounts /valid.mounts
+: > /dev/null
+echo 'root:x:0:0:root:/root:/bin/ash' > /etc/passwd
+cat > /section1 <<'EOF'
+config defaults
+ option input 'ACCEPT'
+
+config rule
+ option name 'synthetic'
+ list proto 'tcp'
+ list proto 'udp'
+
+EOF
+cat > /section2 <<'EOF'
+config include 'zte_firewall'
+ option path '/synthetic/firewall_init.sh'
+
+config zone 'dmz'
+ option name 'dmz'
+EOF
+cat /section1 /section2 > /etc/config/firewall
+chmod 600 /etc/config/firewall
+cp /etc/config/firewall /original
+for f in ld-2.31.so libc-2.31.so libutil-2.31.so libnss_files-2.31.so ld-linux-aarch64.so.1 libc.so.6 libutil.so.1; do : > /lib/$f; done
+: > /proc/net/tcp
+: > /proc/net/tcp6
+echo '#!/bin/sh
+echo aarch64' > /bin/uname
+echo '#!/bin/sh
+echo header
+echo overlay 50000 100 49900' > /bin/df
+cat > /bin/uci <<'EOF'
+#!/bin/sh
+case "$3" in
+*.hardware_version) echo G5TSHW_1.0.0;;
+*.wa_inner_version) echo BD_MEDDEG5TSV1.0.0B09;;
+*.wa_module_version) echo BD_MEDDEG5TSV1.0.0B12;;
+firewall.g5ts_ssh.path) grep -q fw3-include /etc/config/firewall && echo /etc/g5ts-ssh/fw3-include;;
+firewall.g5ts_ssh.reload) echo 1;;
+*) exit 1;;
+esac
+EOF
+cat > /bin/iptables <<'EOF'
+#!/bin/sh
+set -eu
+f=/tmp/${0##*/}
+shift 2
+op=$1
+shift 2
+case "$op" in
+-S) cat "$f";;
+-I) shift; echo "-A INPUT $*" > "$f.tmp"; cat "$f" >> "$f.tmp"; mv "$f.tmp" "$f";;
+-D) awk -v line="-A INPUT $*" '$0!=line' "$f" > "$f.tmp"; mv "$f.tmp" "$f";;
+*) exit 1;;
+esac
+EOF
+cp /bin/iptables /bin/ip6tables
+cat > /etc/rc.common <<'EOF'
+#!/bin/sh
+case "$2" in
+start) /etc/g5ts-ssh/check-firewall || exit 1; echo '0: 0100A8C0:0016 00000000:0000 0A' > /proc/net/tcp;;
+stop) : > /proc/net/tcp;;
+*) exit 1;;
+esac
+EOF
+chmod 755 /bin/iptables /bin/ip6tables /bin/uci /bin/df /bin/uname /etc/rc.common
+cd /package
+sha256sum -c SHA256SUMS >/dev/null
+cp etc/g5ts-ssh/bin/dropbearmulti /real.multi
+cp SHA256SUMS /real.manifest
+cat > etc/g5ts-ssh/bin/dropbearmulti <<'EOF'
+#!/bin/sh
+case "$1" in
+-t) echo synthetic > "$4";;
+-y) echo 'Fingerprint: synthetic';;
+*) exit 1;;
+esac
+EOF
+sha256sum etc/g5ts-ssh/bin/dropbearmulti > /tmp/manifest
+grep -v 'etc/g5ts-ssh/bin/dropbearmulti' SHA256SUMS >> /tmp/manifest
+mv /tmp/manifest SHA256SUMS
+echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' > /public
+chmod 600 /public
+echo '-A INPUT -j unrelated' > /base
+cp /base /tmp/iptables
+cp /base /tmp/ip6tables
+install_test(){ sh scripts/install.sh "$@" > /tmp/results; }
+rollback_test(){ sh scripts/rollback.sh "$@" > /tmp/results; }
+reject(){ if "$@"; then echo "Unexpected success $1"; exit 1; fi; }
+D=/etc/g5ts-ssh
+for bad in "rom /etc squashfs ro" "vol /etc overlay rw,noexec" "vol /root tmpfs rw" "rom /etc/config squashfs ro"; do
+    echo "$bad 0 0" >> /proc/mounts
+    reject install_test --preview /public
+    reject install_test --stage /public
+    [ ! -e "$D" ]
+    cp /valid.mounts /proc/mounts
+done
+cp etc/g5ts-ssh/bin/dropbearmulti /original.multi
+echo "#!/bin/sh" > etc/g5ts-ssh/bin/dropbearmulti
+echo "exit 1" >> etc/g5ts-ssh/bin/dropbearmulti
+cp SHA256SUMS /original.manifest
+sha256sum etc/g5ts-ssh/bin/dropbearmulti > SHA256SUMS
+reject install_test --stage /public
+[ "$(cat "$D/state")" = staging ]
+rollback_test --keep-keys --alternate-access-tested
+[ ! -e /etc/g5ts-ssh/bin/dropbearmulti ]
+[ -s /root/.g5ts-ssh/authorized_keys ]
+mv "$D" /tmp/saved
+mv /root/.g5ts-ssh /tmp/retained
+cp /original.multi etc/g5ts-ssh/bin/dropbearmulti
+cp /original.manifest SHA256SUMS
+install_test --preview /public
+[ ! -e "$D" ]
+chmod 644 /public
+reject install_test --stage /public
+chmod 600 /public
+install_test --stage /public
+[ -x "$D/bin/dropbearmulti" ]
+[ -L "$D/bin/scp" ]
+[ ! -e /usr/bin/scp ]
+[ ! -e /usr/sbin/dropbear ]
+cmp /base /tmp/iptables
+reject install_test --stage /public
+cp /root/.g5ts-ssh/authorized_keys /original.key
+echo 'other' >> /root/.g5ts-ssh/authorized_keys
+reject install_test --trial
+cp /original.key /root/.g5ts-ssh/authorized_keys
+install_test --trial
+"$D/check-firewall"
+. "$D/fw3-include"
+cp /base /tmp/iptables
+cp /base /tmp/ip6tables
+reject "$D/check-firewall"
+. "$D/fw3-include"
+"$D/check-firewall"
+echo "0: 00000000000000000000000000000000:0016 00000000:0000 0A" > /proc/net/tcp6
+reject install_test --enable-after-test
+: > /proc/net/tcp6
+install_test --enable-after-test
+. /tests/update
+[ -L /etc/rc.d/S96g5ts_ssh ]
+reject rollback_test --purge
+echo 'modified' >> /root/.g5ts-ssh/authorized_keys
+reject rollback_test --purge --alternate-access-tested
+cp /original.key /root/.g5ts-ssh/authorized_keys
+echo '# foreign' >> /etc/config/firewall
+reject rollback_test --purge --alternate-access-tested
+[ -L /etc/rc.d/S96g5ts_ssh ]
+cp "$D/firewall.after" /etc/config/firewall
+rollback_test --purge --alternate-access-tested
+cmp /original /etc/config/firewall
+cmp /base /tmp/iptables
+cmp /base /tmp/ip6tables
+[ ! -e "$D" ] && [ ! -e /root/.g5ts-ssh ] || exit 1
+install_test --stage /public
+install_test --trial
+install_test --enable-after-test
+. /tests/reordered
+[ -s "$D/host_ed25519" ]
+[ -s /root/.g5ts-ssh/authorized_keys ]
+cmp /expected /etc/config/firewall
+echo 'Lifecycle simulation OK'

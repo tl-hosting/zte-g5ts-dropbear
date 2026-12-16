@@ -1,0 +1,85 @@
+# Recreate the observed boot order, with only synthetic UCI contents.
+F=/etc/config/firewall
+boot_order() {
+    tail -n 3 "$D/firewall.after" > /include
+    cat /section1 /include > /boot
+    echo >> /boot
+    cat /section2 >> /boot
+    cat /section1 > /expected
+    echo >> /expected
+    cat /section2 >> /expected
+    cp /boot "$F"
+}
+refuse_change() {
+    cp "$F" /unchanged
+    reject rollback_test --preview
+    reject rollback_test --purge --alternate-access-tested
+    cmp /unchanged "$F"
+    [ -s /proc/net/tcp ]
+    [ -L /etc/rc.d/S96g5ts_ssh ]
+    "$D/check-firewall"
+    cp /boot "$F"
+}
+boot_order
+rollback_test --preview
+cmp /boot "$F"
+[ -s /proc/net/tcp ]
+# Duplicate, missing, edited, extra or altered directives must not pass.
+cat /include >> "$F"
+refuse_change
+cp /original "$F"
+refuse_change
+sed 's/option reload .1./option reload "0"/' /boot > "$F"
+refuse_change
+sed 's/ACCEPT/DROP/' /boot > "$F"
+refuse_change
+sed 's/tcp/TEMP/;s/udp/tcp/;s/TEMP/udp/' /boot > "$F"
+refuse_change
+cat /section2 >> "$F"
+refuse_change
+sed '/^config include .g5ts_ssh./a option extra 1' /boot > "$F"
+refuse_change
+sed '/^config include .g5ts_ssh./G' /boot > "$F"
+refuse_change
+echo 'Reordered preview and conflict tests OK'
+
+# Replay the exact deployed manifest against the genuine ARM64 payload.
+# The stop operation is simulated. Never execute the ARM64 binary here.
+cp /real.multi etc/g5ts-ssh/bin/dropbearmulti
+cp /real.multi "$D/bin/dropbearmulti"
+cp /real.manifest SHA256SUMS
+cp /tests/installed.sha256 "$D/package.manifest"
+echo altered >> "$D/package.manifest"
+reject rollback_test --preview
+cp /tests/installed.sha256 "$D/package.manifest"
+rollback_test --preview
+grep -q 'Overlay-Installationsstand' /tmp/results
+cmp "$F" /boot
+rollback_test --purge --alternate-access-tested
+cmp "$F" /expected
+[ ! -e "$D" ]
+[ ! -e /root/.g5ts-ssh ]
+cmp /base /tmp/iptables
+cmp /base /tmp/ip6tables
+echo 'Legacy manifest + reordered purge OK'
+cp /original.multi etc/g5ts-ssh/bin/dropbearmulti
+cp /original.manifest SHA256SUMS
+cp /original "$F"
+install_test --stage /public
+boot_order
+echo prepared > "$D/state"
+rollback_test --purge --alternate-access-tested
+cmp "$F" /expected
+echo 'Reordered interrupted preparation OK'
+cp /original "$F"
+install_test --stage /public
+boot_order
+# Preserve the order of unrelated sections as well, including blank lines.
+cat /section2 /include /section1 > "$F"
+cat /section2 /section1 > /expected
+rollback_test --preview
+rollback_test --keep-keys --alternate-access-tested
+cmp "$F" /expected
+
+[ "$(stat -c %u:%g:%a "$F")" = 0:0:600 ]
+echo 'Reordered foreign sections + key retention OK'

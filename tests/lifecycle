@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+. versions.env
+tools=(/usr/bin/busybox /usr/bin/flock)
+tar chf - tests/simulate tests/installed.sha256 tests/reordered tests/update dist/g5ts-dropbear-"$VERSION"-"$RELEASE".tar.gz "${tools[@]}" $(ldd "${tools[@]}" | awk '/=> \//{print $3} /ld-linux/{print $1}' | sort -u) |
+docker run --rm --network none --read-only --tmpfs /tmp:exec --cap-drop ALL --cap-add SYS_CHROOT --user 0 -i -w /tmp "$IMAGE" sh -ec '
+tar --no-same-owner -xf -
+mkdir bin package
+ln -s /usr/bin/busybox bin/sh
+tar --no-same-owner -xzf dist/*.tar.gz -C package
+chroot /tmp /usr/bin/busybox sh /tests/simulate isolated-fixture
+'

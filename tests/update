@@ -1,0 +1,40 @@
+# Synthetic executable and procfs in the isolated lifecycle test.
+update_test(){ sh scripts/update.sh "$@" > /tmp/update-output; }
+update_test --preview
+grep -q 'Kein Update' /tmp/update-output
+cp SHA256SUMS /old.manifest
+cp "$D/bin/dropbearmulti" /old.binary
+sha256sum "$D/host_ed25519" /root/.g5ts-ssh/authorized_keys /etc/config/g5ts_ssh /etc/config/firewall > /preserve
+echo '# synthetic upgrade' >> etc/g5ts-ssh/bin/dropbearmulti
+sha256sum etc/g5ts-ssh/bin/dropbearmulti > SHA256SUMS
+grep -v 'etc/g5ts-ssh/bin/dropbearmulti' /old.manifest >> SHA256SUMS
+update_test --preview
+[ ! -e "$D/update" ]
+reject update_test --install
+update_test --install --alternate-access-tested
+cmp "$D/bin/dropbearmulti" etc/g5ts-ssh/bin/dropbearmulti
+reject rollback_test --preview
+reject update_test --install --alternate-access-tested
+# Simulated interruption after binary switch but before manifest switch.
+cp /old.manifest "$D/package.manifest"
+update_test --restore --alternate-access-tested
+cmp "$D/bin/dropbearmulti" /old.binary
+cmp "$D/package.manifest" /old.manifest
+update_test --install --alternate-access-tested
+mkdir -p /var/run /proc/123
+echo 123 > /var/run/g5ts-ssh.pid
+cp /old.binary /proc/123/exe
+reject update_test --confirm-tested --alternate-access-tested
+[ -s "$D/update/binary" ]
+cp "$D/bin/dropbearmulti" /proc/123/exe
+update_test --confirm-tested --alternate-access-tested
+[ ! -e "$D/update" ]
+sha256sum -c /preserve
+# Reinstall the synthetic previous version to continue the rollback tests.
+cp /old.binary etc/g5ts-ssh/bin/dropbearmulti
+cp /old.manifest SHA256SUMS
+update_test --install --alternate-access-tested
+cp /old.binary /proc/123/exe
+update_test --confirm-tested --alternate-access-tested
+sha256sum -c /preserve
+echo 'Upgrade, interrupted switch, restore, confirmation and preservation OK'

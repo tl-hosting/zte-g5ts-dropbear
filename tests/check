@@ -1,0 +1,51 @@
+set -eu
+export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+umask 077
+client(){
+ /tmp/lib64/ld-linux-x86-64.so.2 --library-path /tmp/usr/lib/x86_64-linux-gnu:/tmp/lib/x86_64-linux-gnu /tmp/usr/bin/"$@"
+}
+for k in yes no; do client ssh-keygen -q -N '' -t ed25519 -f "$k"; done
+mkdir /root/.g5ts-ssh
+cp yes.pub /root/.g5ts-ssh/authorized_keys
+cat > /tmp/ssh <<'END'
+#!/bin/bash
+exec /tmp/lib64/ld-linux-x86-64.so.2 --library-path /tmp/usr/lib/x86_64-linux-gnu:/tmp/lib/x86_64-linux-gnu /tmp/usr/bin/ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/known -o ConnectTimeout=5 -p 2222 "$@"
+END
+chmod 700 ssh
+for mode in dynamic static; do
+ echo "$mode"
+ mkdir "$mode"
+ cp dist/"$mode" "$mode/dropbearmulti"
+ chmod 755 "$mode/dropbearmulti"
+ db(){ qemu-aarch64 -L /usr/aarch64-linux-gnu "$mode/dropbearmulti" "$@"; }
+ db dropbearkey -t ed25519 -f "$mode/key" >/dev/null
+ db dropbearkey -y -f "$mode/key" | awk '/^ssh-ed25519 /{print "[127.0.0.1]:2222",$1,$2}' > known
+ . ./tests/interface
+ qemu-aarch64 -L /usr/aarch64-linux-gnu "$mode/dropbearmulti" dropbear -F -E -D "~/.g5ts-ssh" -l lo -P /run/test.pid -p 127.0.0.1:2222 -r "$mode/key" &
+ pid=$!
+ 
+ sleep 1
+ if timeout 3 qemu-aarch64 "$mode/dropbearmulti" dropbear -F -E -p 127.0.0.1:2222 -r "$mode/key"; then exit 1; else test $? -ne 124; fi
+ if timeout 3 qemu-aarch64 "$mode/dropbearmulti" dropbear -F -E -p 127.0.0.1:2224 -r /missing; then exit 1; else test $? -ne 124; fi
+ set -x
+ ./ssh -i yes root@127.0.0.1 id -u
+ if ./ssh -i no root@127.0.0.1 true; then exit 1; fi
+ if ./ssh -o PreferredAuthentications=password root@127.0.0.1 true; then exit 1; fi
+ if ./ssh -i yes -o ExitOnForwardFailure=yes -R 2223:localhost:2222 root@127.0.0.1 true; then exit 1; fi
+ if ./ssh -i yes -W localhost:2222 root@127.0.0.1 </dev/null; then exit 1; fi
+ echo "#!/bin/sh
+exec qemu-aarch64 -L /usr/aarch64-linux-gnu /tmp/$mode/dropbearmulti scp \"\$@\"" > /etc/g5ts-ssh/bin/scp
+ chmod 755 /etc/g5ts-ssh/bin/scp
+ test "$(./ssh -i yes root@127.0.0.1 command -v scp)" = /etc/g5ts-ssh/bin/scp
+ echo "$mode synthetic" > sample
+ client scp -O -S /tmp/ssh -i yes sample root@127.0.0.1:/tmp/received
+ cmp sample received
+ client scp -O -S /tmp/ssh -i yes root@127.0.0.1:/tmp/received "$mode/back"
+ cmp sample "$mode/back"
+ chmod 666 /root/.g5ts-ssh/authorized_keys
+ if ./ssh -i yes root@127.0.0.1 true; then exit 1; fi
+ chmod 600 /root/.g5ts-ssh/authorized_keys
+ set +x
+ kill "$pid"
+ wait "$pid" || :
+done

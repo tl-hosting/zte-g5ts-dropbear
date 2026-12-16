@@ -1,0 +1,43 @@
+#!/bin/sh
+# Invoked as a standalone process by the fw3 include wrapper.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mode=${1:-ensure}
+case "$mode" in ensure|remove|check|unused) ;; *) exit 2;; esac
+case "$mode" in
+    ensure|remove)
+        exec 8>>/var/lock/g5ts_ssh_firewall.lock
+        flock -n 8 || exit 1
+        ;;
+esac
+rule() {
+    tool=$1
+    shift
+    set -- "$@" -p tcp -m tcp --dport 22 -m comment --comment g5ts_ssh_v1 -j DROP
+    expected="-A INPUT $*"
+    rules=$("$tool" -w 3 -S INPUT) || return 1
+    normalized=$(printf '%s\n' "$rules" | sed 's/--comment "g5ts_ssh_v1"/--comment g5ts_ssh_v1/g')
+    first=$(printf '%s\n' "$normalized" | awk '$1=="-A"{print;exit}')
+    marked=$(printf '%s\n' "$normalized" | awk '/g5ts_ssh_v1/')
+    [ -z "$marked" ] || [ "$marked" = "$expected" ] || return 1
+    case "$mode" in
+      unused) [ -z "$marked" ];;
+      check) [ "$first" = "$expected" ];;
+      remove)
+        if [ -n "$marked" ]; then "$tool" -w 3 -D INPUT "$@"; fi;;
+      ensure)
+        [ "$first" != "$expected" ] || return 0
+        # A stale lower rule is restrictive. The socket remains bound to br-lan.
+        if [ -n "$marked" ]; then "$tool" -w 3 -D INPUT "$@" || return 1; fi
+        "$tool" -w 3 -I INPUT 1 "$@";;
+    esac
+}
+both() {
+    rule iptables '!' -i br-lan || return 1
+    rule ip6tables
+}
+both || exit 1
+case "$mode" in
+    ensure) mode=check; both;;
+    remove) mode=unused; both;;
+esac

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /etc/g5ts-ssh/firewall check

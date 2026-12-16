@@ -1,0 +1,5 @@
+#!/bin/sh
+# fw3 can source includes. Do not change flags or exit the parent shell.
+if [ -f /etc/g5ts-ssh/armed ]; then
+    /etc/g5ts-ssh/firewall ensure || logger -t g5ts_ssh 'Firewall check failed'
+fi
